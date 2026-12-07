@@ -14,7 +14,7 @@ function uuid(value: unknown) {
   return typeof value === 'string' && uuidPattern.test(value) ? value : null
 }
 function schemaUnavailable(error: { code?: string; message?: string } | null) {
-  return !!error && (error.code === '42P01' || error.code === 'PGRST205' || /thi_(?:participants|consents|devices|sessions|research_memberships|audit_events)/i.test(error.message || ''))
+  return !!error && (error.code === '42P01' || error.code === 'PGRST205')
 }
 
 export async function GET() {
@@ -133,14 +133,16 @@ export async function POST(request: Request) {
       created_by,
     }).select('id, device_name, vendor, model, modality, status').single()
   } else if (action === 'create_session') {
-    const participant_id = uuid(body.participant_id)
     const consent_id = uuid(body.consent_id)
     const device_id = uuid(body.device_id)
     const protocol = text(body.protocol, 1, 160)
-    const purpose = text(body.purpose, 10, 500)
-    if (!participant_id || !consent_id || !device_id || !protocol || !purpose) return NextResponse.json({ error: 'Participant, active consent, device, protocol and purpose are required.' }, { status: 400 })
+    if (!consent_id || !device_id || !protocol) return NextResponse.json({ error: 'Active consent, registered device and protocol are required.' }, { status: 400 })
+    const { data: consent, error: consentError } = await supabase.from('thi_consents')
+      .select('participant_id, purpose').eq('id', consent_id).eq('organization_id', organization_id).eq('status', 'active').maybeSingle()
+    if (consentError || !consent) return NextResponse.json({ error: 'An active consent record is required before creating a session.' }, { status: 403 })
     result = await supabase.from('thi_sessions').insert({
-      organization_id, participant_id, consent_id, device_id, protocol, purpose, created_by,
+      organization_id, participant_id: consent.participant_id, consent_id, device_id,
+      protocol, purpose: consent.purpose, created_by,
     }).select('id, protocol, status, created_at').single()
   } else if (action === 'withdraw_consent') {
     const consent_id = uuid(body.consent_id)
