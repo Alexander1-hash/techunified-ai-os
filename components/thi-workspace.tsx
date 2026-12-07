@@ -3,7 +3,7 @@
 import Link from "next/link"
 import useSWR from "swr"
 import { useState, type FormEvent, type ReactNode } from "react"
-import { Activity, ArrowRight, Brain, Cable, CheckCircle2, ClipboardCheck, Database, FileCheck2, LockKeyhole, Microscope, Radio, ShieldCheck, Waves } from "lucide-react"
+import { Activity, ArrowRight, Brain, Cable, ClipboardCheck, Database, FileCheck2, LockKeyhole, Microscope, Radio, ShieldCheck, Waves } from "lucide-react"
 import { Card, PageHeader, Status } from "@/components/ui"
 
 type ThiData = {
@@ -183,6 +183,27 @@ export function ThiWorkspace() {
               <Field label="Consent notice version"><input className={inputClass} name="notice_version" required maxLength={80} placeholder="e.g. consent-v1.0"/></Field>
               <Field label="Permitted research purpose"><input className={inputClass} name="purpose" required minLength={10} maxLength={500} placeholder="Describe the consented purpose"/></Field>
               <div className="sm:col-span-2"><button className={buttonClass} disabled={busy || data.participants.length === 0}>Save consent record</button></div>
+            </form>
+          </Card>}
+
+          {canResearch && <Card>
+            <h2 className="font-semibold">Create a research session</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Sessions are tied to an active consent record and a registered device. The session purpose is taken directly from the selected consent.</p>
+            <form onSubmit={(event) => submit(event, "create_session")} className="mt-4 grid gap-3 sm:grid-cols-3">
+              <Field label="Active consent"><select className={inputClass} name="consent_id" required defaultValue=""><option value="" disabled>Select active consent</option>{data.consents.filter((c) => c.status === "active").map((c) => <option key={c.id} value={c.id}>{data.participants.find((p) => p.id === c.participant_id)?.participant_code || "Participant"} · {c.purpose.slice(0, 55)}</option>)}</select></Field>
+              <Field label="Registered device"><select className={inputClass} name="device_id" required defaultValue=""><option value="" disabled>Select device</option>{data.devices.filter((d) => d.status !== "retired").map((d) => <option key={d.id} value={d.id}>{d.device_name} · {d.modality.toUpperCase()}</option>)}</select></Field>
+              <Field label="Protocol"><input className={inputClass} name="protocol" required maxLength={160} placeholder="Protocol reference"/></Field>
+              <div className="sm:col-span-3"><button className={buttonClass} disabled={busy || !data.consents.some((c) => c.status === "active") || data.devices.length === 0}>Create session</button></div>
+            </form>
+          </Card>}
+
+          {isOrgAdmin && <Card>
+            <h2 className="font-semibold">Assign THI access to a team member</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Only organization Owners and Admins can grant or change THI research roles. The member must already belong to this organization.</p>
+            <form onSubmit={(event) => submit(event, "assign_member")} className="mt-4 grid gap-3 sm:grid-cols-[1fr_220px_auto]">
+              <Field label="Team member user ID"><input className={inputClass} name="user_id" required pattern="[0-9a-fA-F-]{36}" placeholder="Supabase auth user UUID"/></Field>
+              <Field label="THI research role"><select className={inputClass} name="research_role" defaultValue="researcher"><option value="principal_investigator">Principal investigator</option><option value="researcher">Researcher</option><option value="reviewer">Reviewer</option><option value="data_steward">Data steward</option></select></Field>
+              <div className="flex items-end"><button className={buttonClass} disabled={busy}>Assign role</button></div>
             </form>
           </Card>}
 
