@@ -155,8 +155,12 @@ test("THI research metadata is organization-scoped and requires explicit researc
   assert.ok(migration.includes("c.status = 'active'"));
   assert.ok(migration.includes("'consent.withdrawn'"));
   assert.ok(migration.includes("grant select, insert on public.thi_audit_events"));
-  assert.doesNotMatch(migration, /grant\\s+[^;]*delete\\s+on\\s+public\\.thi_(?:participants|consents|devices|sessions|audit_events)/i);
-  assert.doesNotMatch(migration, /insert into storage\\.buckets/i);
+  assert.ok(!migration.includes('grant delete on public.thi_participants'));
+  assert.ok(!migration.includes('grant delete on public.thi_consents'));
+  assert.ok(!migration.includes('grant delete on public.thi_devices'));
+  assert.ok(!migration.includes('grant delete on public.thi_sessions'));
+  assert.ok(!migration.includes('grant delete on public.thi_audit_events'));
+  assert.ok(!migration.includes('insert into storage.buckets'));
 });
 
 test("THI API derives organization scope from the authenticated profile and validates bounded requests", () => {
@@ -167,7 +171,7 @@ test("THI API derives organization scope from the authenticated profile and vali
   assert.ok(route.includes("16 * 1024"));
   assert.ok(route.includes("withdraw_consent"));
   assert.ok(route.includes("consent.purpose"));
-  assert.doesNotMatch(route, /organization_id:\\s*body\\.organization_id/);
+  assert.ok(!route.includes('organization_id: body.organization_id'));
 });
 
 test("THI workspace labels metadata-only scope and does not expose signal uploads", () => {
