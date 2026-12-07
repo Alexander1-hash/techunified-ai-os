@@ -143,3 +143,40 @@ test("Company Brain query rejects oversized, malformed, and empty requests befor
   assert.match(source, /question\.length > 4000/);
   assert.match(source, /askCompanyBrainServer\(question\)/);
 });
+
+
+test("THI research metadata is organization-scoped and requires explicit research roles", () => {
+  const migration = read("../supabase/migrations/20261207120000_thi_secure_research_foundation.sql");
+  for (const table of ["thi_research_memberships", "thi_participants", "thi_consents", "thi_devices", "thi_sessions", "thi_audit_events"]) {
+    assert.match(migration, new RegExp(`alter table public\\.${table} enable row level security`));
+  }
+  assert.match(migration, /thi_has_active_role/);
+  assert.match(migration, /principal_investigator.*researcher.*reviewer.*data_steward/);
+  assert.match(migration, /c\\.purpose = thi_sessions\\.purpose/);
+  assert.match(migration, /c\\.status = 'active'/);
+  assert.match(migration, /consent\\.withdrawn/);
+  assert.match(migration, /grant select, insert on public\\.thi_audit_events/);
+  assert.doesNotMatch(migration, /grant .*delete.*thi_(?:participants|consents|devices|sessions|audit_events)/i);
+  assert.doesNotMatch(migration, /insert into storage\\.buckets/i);
+});
+
+test("THI API derives organization scope from the authenticated profile and validates bounded requests", () => {
+  const route = read("../app/api/thi/route.ts");
+  assert.match(route, /supabase\\.auth\\.getUser\\(\\)/);
+  assert.match(route, /select\\('organization_id, role'\\)/);
+  assert.match(route, /const organization_id = profile\\.organization_id/);
+  assert.match(route, /16 \\* 1024/);
+  assert.match(route, /withdraw_consent/);
+  assert.match(route, /status', 'active'/);
+  assert.match(route, /consent\\.purpose/);
+  assert.doesNotMatch(route, /organization_id:\\s*body\\.organization_id/);
+});
+
+test("THI workspace labels metadata-only scope and does not expose signal uploads", () => {
+  const workspace = read("../components/thi-workspace.tsx");
+  assert.match(workspace, /Raw signal uploads, live acquisition and signal processing remain disabled/);
+  assert.match(workspace, /Being part of the organization does not automatically grant access/);
+  assert.match(workspace, /Record participant consent/);
+  assert.match(workspace, /Create a research session/);
+  assert.match(workspace, /Record consent withdrawal/);
+});
