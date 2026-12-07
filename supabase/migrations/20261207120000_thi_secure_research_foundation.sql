@@ -176,7 +176,7 @@ drop policy if exists thi_memberships_insert on public.thi_research_memberships;
 create policy thi_memberships_insert on public.thi_research_memberships
 for insert to authenticated with check (
   public.thi_is_organization_admin(organization_id)
-  and exists (select 1 from public.profiles p where p.id = user_id and p.organization_id = organization_id)
+  and exists (select 1 from public.profiles p where p.id = user_id and p.organization_id = thi_research_memberships.organization_id)
   and assigned_by = auth.uid()
 );
 drop policy if exists thi_memberships_update on public.thi_research_memberships;
@@ -218,7 +218,7 @@ for insert to authenticated with check (
   and created_by = auth.uid()
   and exists (
     select 1 from public.thi_participants p
-    where p.id = participant_id and p.organization_id = organization_id and p.status = 'active'
+    where p.id = thi_consents.participant_id and p.organization_id = thi_consents.organization_id and p.status = 'active'
   )
 );
 drop policy if exists thi_consents_withdraw on public.thi_consents;
@@ -259,9 +259,9 @@ for insert to authenticated with check (
   and created_by = auth.uid()
   and exists (
     select 1 from public.thi_consents c
-    where c.id = consent_id
-      and c.organization_id = organization_id
-      and c.participant_id = participant_id
+    where c.id = thi_sessions.consent_id
+      and c.organization_id = thi_sessions.organization_id
+      and c.participant_id = thi_sessions.participant_id
       and c.status = 'active'
       and c.purpose = purpose
   )
@@ -272,6 +272,10 @@ for update to authenticated using (
   public.thi_has_active_role(organization_id, array['principal_investigator','researcher','data_steward'])
 ) with check (
   public.thi_has_active_role(organization_id, array['principal_investigator','researcher','data_steward'])
+  and (
+    exists (select 1 from public.thi_consents c where c.id = thi_sessions.consent_id and c.organization_id = thi_sessions.organization_id and c.participant_id = thi_sessions.participant_id and c.status = 'active')
+    or status = 'cancelled'
+  )
 );
 
 drop policy if exists thi_audit_select on public.thi_audit_events;
@@ -288,14 +292,97 @@ for insert to authenticated with check (
 
 revoke all on public.thi_research_memberships, public.thi_participants, public.thi_consents,
   public.thi_devices, public.thi_sessions, public.thi_audit_events from anon, authenticated;
-grant select, insert, update, delete on public.thi_research_memberships to authenticated;
-grant select, insert, update on public.thi_participants, public.thi_devices, public.thi_sessions to authenticated;
+grant select, insert on public.thi_research_memberships to authenticated;
+grant update (research_role, revoked_at) on public.thi_research_memberships to authenticated;
+grant select, insert on public.thi_participants, public.thi_devices, public.thi_sessions to authenticated;
 grant select, insert on public.thi_consents to authenticated;
 grant update (status, withdrawn_at) on public.thi_consents to authenticated;
 grant select, insert on public.thi_audit_events to authenticated;
 grant update (status) on public.thi_participants to authenticated;
 grant update (status, firmware_version, adapter_version) on public.thi_devices to authenticated;
 grant update (status, started_at, ended_at) on public.thi_sessions to authenticated;
+
+
+-- Automatically append audit events for the creation and lifecycle transitions that matter.
+create or replace function public.thi_write_audit_event()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_new jsonb := to_jsonb(new);
+  v_old jsonb;
+  v_actor uuid;
+  v_org uuid;
+  v_target uuid;
+  v_event text;
+  v_target_type text;
+  v_purpose text;
+  v_metadata jsonb := '{}'::jsonb;
+begin
+  if tg_op = 'UPDATE' then
+    v_old := to_jsonb(old);
+  end if;
+  v_org := (v_new->>'organization_id')::uuid;
+  v_target := (v_new->>'id')::uuid;
+  v_actor := coalesce(auth.uid(), nullif(v_new->>'created_by','')::uuid, nullif(v_new->>'assigned_by','')::uuid);
+  v_target_type := case tg_table_name
+    when 'thi_research_memberships' then 'membership'
+    when 'thi_participants' then 'participant'
+    when 'thi_consents' then 'consent'
+    when 'thi_devices' then 'device'
+    when 'thi_sessions' then 'session'
+  end;
+  v_purpose := nullif(v_new->>'purpose','');
+
+  if tg_op = 'INSERT' then
+    v_event := case tg_table_name
+      when 'thi_research_memberships' then 'membership.assigned'
+      when 'thi_participants' then 'participant.created'
+      when 'thi_consents' then 'consent.recorded'
+      when 'thi_devices' then 'device.registered'
+      when 'thi_sessions' then 'session.created'
+    end;
+  elsif tg_op = 'UPDATE' then
+    if tg_table_name = 'thi_research_memberships' and v_old->>'revoked_at' is null and v_new->>'revoked_at' is not null then
+      v_event := 'membership.revoked';
+    elsif tg_table_name = 'thi_consents' and v_old->>'status' = 'active' and v_new->>'status' = 'withdrawn' then
+      v_event := 'consent.withdrawn';
+    elsif tg_table_name = 'thi_sessions' and v_old->>'status' is distinct from v_new->>'status' then
+      v_event := 'session.status_changed';
+    end if;
+  end if;
+
+  if v_event is not null and v_actor is not null and v_org is not null and v_target is not null then
+    v_metadata := jsonb_strip_nulls(jsonb_build_object(
+      'status', v_new->>'status',
+      'research_role', v_new->>'research_role',
+      'modality', v_new->>'modality'
+    ));
+    insert into public.thi_audit_events (organization_id, actor_id, event_type, target_type, target_id, purpose, metadata)
+    values (v_org, v_actor, v_event, v_target_type, v_target, v_purpose, v_metadata);
+  end if;
+  return new;
+end;
+$;
+revoke all on function public.thi_write_audit_event() from public;
+
+drop trigger if exists thi_membership_audit on public.thi_research_memberships;
+create trigger thi_membership_audit after insert or update on public.thi_research_memberships
+for each row execute function public.thi_write_audit_event();
+drop trigger if exists thi_participant_audit on public.thi_participants;
+create trigger thi_participant_audit after insert on public.thi_participants
+for each row execute function public.thi_write_audit_event();
+drop trigger if exists thi_consent_audit on public.thi_consents;
+create trigger thi_consent_audit after insert or update on public.thi_consents
+for each row execute function public.thi_write_audit_event();
+drop trigger if exists thi_device_audit on public.thi_devices;
+create trigger thi_device_audit after insert on public.thi_devices
+for each row execute function public.thi_write_audit_event();
+drop trigger if exists thi_session_audit on public.thi_sessions;
+create trigger thi_session_audit after insert or update on public.thi_sessions
+for each row execute function public.thi_write_audit_event();
 
 -- Deliberately no DELETE grants/policies for participant, consent, device, session, or audit records.
 -- Raw signal storage is deliberately not provisioned until a server-authorized upload workflow exists.
