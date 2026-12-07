@@ -265,6 +265,10 @@ for insert to authenticated with check (
       and c.status = 'active'
       and c.purpose = thi_sessions.purpose
   )
+  and exists (
+    select 1 from public.thi_participants p
+    where p.id = thi_sessions.participant_id and p.organization_id = thi_sessions.organization_id and p.status = 'active'
+  )
 );
 drop policy if exists thi_sessions_update on public.thi_sessions;
 create policy thi_sessions_update on public.thi_sessions
@@ -273,7 +277,7 @@ for update to authenticated using (
 ) with check (
   public.thi_has_active_role(organization_id, array['principal_investigator','researcher','data_steward'])
   and (
-    exists (select 1 from public.thi_consents c where c.id = thi_sessions.consent_id and c.organization_id = thi_sessions.organization_id and c.participant_id = thi_sessions.participant_id and c.status = 'active')
+    (exists (select 1 from public.thi_consents c where c.id = thi_sessions.consent_id and c.organization_id = thi_sessions.organization_id and c.participant_id = thi_sessions.participant_id and c.status = 'active') and exists (select 1 from public.thi_participants p where p.id = thi_sessions.participant_id and p.organization_id = thi_sessions.organization_id and p.status = 'active'))
     or status = 'cancelled'
   )
 );
@@ -347,6 +351,8 @@ begin
   elsif tg_op = 'UPDATE' then
     if tg_table_name = 'thi_research_memberships' and v_old->>'revoked_at' is null and v_new->>'revoked_at' is not null then
       v_event := 'membership.revoked';
+    elsif tg_table_name = 'thi_research_memberships' and v_old->>'revoked_at' is not null and v_new->>'revoked_at' is null then
+      v_event := 'membership.assigned';
     elsif tg_table_name = 'thi_consents' and v_old->>'status' = 'active' and v_new->>'status' = 'withdrawn' then
       v_event := 'consent.withdrawn';
     elsif tg_table_name = 'thi_sessions' and v_old->>'status' is distinct from v_new->>'status' then
