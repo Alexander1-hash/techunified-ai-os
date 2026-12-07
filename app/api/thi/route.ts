@@ -45,7 +45,7 @@ export async function GET() {
 
   const [participants, consents, devices, sessions] = await Promise.all([
     supabase.from('thi_participants').select('id, participant_code, status, created_at', { count: 'exact' }).eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(50),
-    supabase.from('thi_consents').select('id, participant_id, purpose, status, consented_at', { count: 'exact' }).eq('organization_id', profile.organization_id),
+    supabase.from('thi_consents').select('id, participant_id, purpose, status, consented_at', { count: 'exact' }).eq('organization_id', profile.organization_id).order('consented_at', { ascending: false }).limit(50),
     supabase.from('thi_devices').select('id, device_name, vendor, model, modality, status', { count: 'exact' }).eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(20),
     supabase.from('thi_sessions').select('id, protocol, status, created_at, participant_id', { count: 'exact' }).eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(10),
   ])
@@ -61,8 +61,8 @@ export async function GET() {
     access: 'granted',
     role: membership.research_role,
     counts: {
-      participants: participants.data?.length ?? 0,
-      consents: consents: consents.count ?? 0,
+      participants: participants.count ?? 0,
+      consents: consents.count ?? 0,
       devices: devices.count ?? 0,
       sessions: sessions.count ?? 0,
     },
