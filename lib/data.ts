@@ -141,6 +141,12 @@ export const navGroups: NavigationGroup[] = [
     ],
   },
   {
+    label: 'Human Intelligence',
+    items: [
+      { label: 'THI Research', href: '/thi', icon: Activity },
+    ],
+  },
+  {
     label: 'System',
     items: [
       { label: 'Inspector', href: '/business-analyst/inspector', icon: Activity },
