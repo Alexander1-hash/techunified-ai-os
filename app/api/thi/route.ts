@@ -23,7 +23,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: 'Please sign in.' }, { status: 401 })
 
   const { data: profile, error: profileError } = await supabase
-    .from('profiles').select('organization_id').eq('id', user.id).maybeSingle()
+    .from('profiles').select('organization_id, role').eq('id', user.id).maybeSingle()
   if (profileError || !profile?.organization_id) {
     return NextResponse.json({ error: 'Your account must belong to an organization before using THI.' }, { status: 403 })
   }
@@ -41,13 +41,13 @@ export async function GET() {
       { status: schemaUnavailable(membershipError) ? 503 : 500 }
     )
   }
-  if (!membership) return NextResponse.json({ access: 'not_assigned', role: null, counts: null, participants: [], devices: [], sessions: [] })
+  if (!membership) return NextResponse.json({ access: 'not_assigned', role: null, profileRole: profile.role, userId: user.id, counts: null, participants: [], consents: [], devices: [], sessions: [] })
 
   const [participants, consents, devices, sessions] = await Promise.all([
-    supabase.from('thi_participants').select('id, participant_code, status, created_at').eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(50),
-    supabase.from('thi_consents').select('id, status', { count: 'exact', head: true }).eq('organization_id', profile.organization_id),
-    supabase.from('thi_devices').select('id, device_name, vendor, model, modality, status').eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(20),
-    supabase.from('thi_sessions').select('id, protocol, status, created_at, participant_id').eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(10),
+    supabase.from('thi_participants').select('id, participant_code, status, created_at', { count: 'exact' }).eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(50),
+    supabase.from('thi_consents').select('id, participant_id, purpose, status, consented_at', { count: 'exact' }).eq('organization_id', profile.organization_id),
+    supabase.from('thi_devices').select('id, device_name, vendor, model, modality, status', { count: 'exact' }).eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(20),
+    supabase.from('thi_sessions').select('id, protocol, status, created_at, participant_id', { count: 'exact' }).eq('organization_id', profile.organization_id).order('created_at', { ascending: false }).limit(10),
   ])
   const failure = [participants, consents, devices, sessions].find((result) => result.error)
   if (failure?.error) {
@@ -62,11 +62,14 @@ export async function GET() {
     role: membership.research_role,
     counts: {
       participants: participants.data?.length ?? 0,
-      consents: consents.count ?? 0,
-      devices: devices.data?.length ?? 0,
-      sessions: sessions.data?.length ?? 0,
+      consents: consents: consents.count ?? 0,
+      devices: devices.count ?? 0,
+      sessions: sessions.count ?? 0,
     },
+    profileRole: profile.role,
+    userId: user.id,
     participants: participants.data ?? [],
+    consents: consents.data ?? [],
     devices: devices.data ?? [],
     sessions: sessions.data ?? [],
   })
@@ -101,9 +104,11 @@ export async function POST(request: Request) {
     const user_id = uuid(body.user_id)
     const research_role = text(body.research_role, 1, 40)
     if (!user_id || !roles.includes(research_role as typeof roles[number])) return NextResponse.json({ error: 'Provide a valid team user and THI role.' }, { status: 400 })
-    result = await supabase.from('thi_research_memberships').upsert({
-      organization_id, user_id, research_role, assigned_by: created_by, revoked_at: null,
-    }, { onConflict: 'organization_id,user_id' }).select('id, user_id, research_role').single()
+    const existing = await supabase.from('thi_research_memberships').select('id').eq('organization_id', organization_id).eq('user_id', user_id).maybeSingle()
+    if (existing.error) return NextResponse.json({ error: 'Unable to verify the existing THI assignment.' }, { status: 500 })
+    result = existing.data
+      ? await supabase.from('thi_research_memberships').update({ research_role, revoked_at: null }).eq('id', existing.data.id).select('id, user_id, research_role').single()
+      : await supabase.from('thi_research_memberships').insert({ organization_id, user_id, research_role, assigned_by: created_by }).select('id, user_id, research_role').single()
   } else if (action === 'create_participant') {
     const participant_code = text(body.participant_code, 3, 64)
     if (!participant_code || !/^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/.test(participant_code)) return NextResponse.json({ error: 'Use a pseudonymous code with 3–64 letters, numbers, hyphens or underscores.' }, { status: 400 })
