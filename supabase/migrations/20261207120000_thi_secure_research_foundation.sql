@@ -263,7 +263,7 @@ for insert to authenticated with check (
       and c.organization_id = thi_sessions.organization_id
       and c.participant_id = thi_sessions.participant_id
       and c.status = 'active'
-      and c.purpose = purpose
+      and c.purpose = thi_sessions.purpose
   )
 );
 drop policy if exists thi_sessions_update on public.thi_sessions;
