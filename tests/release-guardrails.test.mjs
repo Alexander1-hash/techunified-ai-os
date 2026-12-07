@@ -143,3 +143,42 @@ test("Company Brain query rejects oversized, malformed, and empty requests befor
   assert.match(source, /question\.length > 4000/);
   assert.match(source, /askCompanyBrainServer\(question\)/);
 });
+
+
+test("THI research metadata is organization-scoped and requires explicit research roles", () => {
+  const migration = read("../supabase/migrations/20261207120000_thi_secure_research_foundation.sql");
+  for (const table of ["thi_research_memberships", "thi_participants", "thi_consents", "thi_devices", "thi_sessions", "thi_audit_events"]) {
+    assert.ok(migration.includes(`alter table public.${table} enable row level security`), `${table} must enable RLS`);
+  }
+  assert.ok(migration.includes("thi_has_active_role"));
+  assert.ok(migration.includes("c.purpose = thi_sessions.purpose"));
+  assert.ok(migration.includes("c.status = 'active'"));
+  assert.ok(migration.includes("'consent.withdrawn'"));
+  assert.ok(migration.includes("grant select, insert on public.thi_audit_events"));
+  assert.ok(!migration.includes('grant delete on public.thi_participants'));
+  assert.ok(!migration.includes('grant delete on public.thi_consents'));
+  assert.ok(!migration.includes('grant delete on public.thi_devices'));
+  assert.ok(!migration.includes('grant delete on public.thi_sessions'));
+  assert.ok(!migration.includes('grant delete on public.thi_audit_events'));
+  assert.ok(!migration.includes('insert into storage.buckets'));
+});
+
+test("THI API derives organization scope from the authenticated profile and validates bounded requests", () => {
+  const route = read("../app/api/thi/route.ts");
+  assert.ok(route.includes("supabase.auth.getUser()"));
+  assert.ok(route.includes("select('organization_id, role')"));
+  assert.ok(route.includes("const organization_id = profile.organization_id"));
+  assert.ok(route.includes("16 * 1024"));
+  assert.ok(route.includes("withdraw_consent"));
+  assert.ok(route.includes("consent.purpose"));
+  assert.ok(!route.includes('organization_id: body.organization_id'));
+});
+
+test("THI workspace labels metadata-only scope and does not expose signal uploads", () => {
+  const workspace = read("../components/thi-workspace.tsx");
+  assert.match(workspace, /Raw signal uploads, live acquisition and signal processing remain disabled/);
+  assert.match(workspace, /Being part of the organization does not automatically grant access/);
+  assert.match(workspace, /Record participant consent/);
+  assert.match(workspace, /Create a research session/);
+  assert.match(workspace, /Record consent withdrawal/);
+});
