@@ -1,7 +1,7 @@
 # TechUnifed Human Intelligence (THI)
 
 ## Status
-Architecture proposal — research/software foundation only. This document does not claim EEG/EMG hardware is connected, signal processing is implemented, or clinical capability is validated.
+Architecture and implementation record. The first THI workspace and Phase 1 metadata/API foundation have been added to the application branch. The database migration still requires application to the target Supabase project before the workspace can persist records. EEG/EMG hardware is not connected, signal processing is not implemented, and no clinical capability is claimed.
 
 ## Product intent
 THI is an optional research and human-signal intelligence vertical within TechUnifedAIOS. It will ingest consented measurements from compatible third-party EEG and EMG devices, preserve source metadata and signal provenance, support signal-quality review, and present carefully bounded descriptive analysis.
@@ -71,10 +71,11 @@ Organization membership alone must not grant access to participant-level recordi
 - Select one EEG device and one sEMG device for interoperability evaluation.
 - No database migration or production UI until the security and data model are reviewed.
 
-### Phase 1 — secure data foundation
-- Add organization-scoped schema, private storage policies, consent/session records, audit events, and deletion workflow.
-- Add synthetic fixtures for tests only, clearly marked as synthetic and never shown as real participant data.
-- Test cross-organization isolation and consent withdrawal.
+### Phase 1 — secure research metadata foundation (implementation in progress)
+- Added organization-scoped metadata tables for explicit THI role assignments, pseudonymous participants, consent records, device registry, research sessions, and append-only audit events.
+- Added role-gated row-level security and server API actions for participant registration, consent recording/withdrawal, device registration, and consent-bound session creation.
+- Raw signal object storage, file uploads, and live acquisition remain disabled until a dedicated private-storage workflow is implemented.
+- Apply the migration to the target Supabase project, then run cross-organization isolation, role matrix, consent withdrawal, and audit tests before enabling real participant records.
 
 ### Phase 2 — import-first device adapters
 - Implement one supported file import format per selected device.
@@ -109,4 +110,4 @@ Organization membership alone must not grant access to participant-level recordi
 Keep the application layer in the existing Next.js/TypeScript stack. Device acquisition and heavier numerical signal processing may require a separately deployed processing service later; do not add a Python runtime or new infrastructure until a selected device format and validated processing need justify it. Use typed adapter contracts so the core application remains vendor-independent.
 
 ## Immediate next step
-Complete Phase 0 decisions and evaluate candidate devices/SDKs. Then implement the schema and security model on a separate feature branch, review the migration, and run isolation/consent tests before any production rollout.
+Apply the reviewed Phase 1 migration to the target Supabase project, validate the role and consent boundaries with test accounts, and select one EEG and one surface EMG device for interoperability evaluation. Do not upload real physiological recordings until private object storage, upload validation, retention, deletion, and access logging are implemented and tested.
