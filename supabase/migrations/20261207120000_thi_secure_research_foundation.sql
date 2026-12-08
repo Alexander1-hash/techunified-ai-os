@@ -313,7 +313,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_new jsonb := to_jsonb(new);
   v_old jsonb;
@@ -371,7 +371,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 revoke all on function public.thi_write_audit_event() from public;
 
 drop trigger if exists thi_membership_audit on public.thi_research_memberships;
