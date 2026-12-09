@@ -123,3 +123,19 @@ Important safety boundary: the readiness report deliberately returns `executionP
 - Recruitment and workforce migrations in the repository still require application and verification in the intended Supabase project.
 - Production deployment and runtime status must be verified in the authorized Vercel project; a GitHub commit alone does not prove production deployment.
 
+
+
+## Neural Communication Engine — NCP/1
+
+The Neural Communication Engine adds an organization-scoped, inspectable message transport for specialist agents. It uses a versioned structured envelope (NCP/1) with bounded JSON payloads, explicit message types, a human-readable summary, sender/recipient agent identity, optional originating run linkage, and an append-only audit record.
+
+- `POST /api/agents/communications` queues a message between two active agents in the same organization.
+- `GET /api/agents/communications?agentId=<id>` reads the authenticated organization's inbox for that agent.
+- Messages are capped at 24 KB of normalized payload data, 8 nesting levels, and 500 JSON values.
+- Row-level security enforces organization membership, active sender/recipient agents, and sender-run ownership.
+- Message records are append-only; the transport cannot approve actions, invoke tools, or execute workflows.
+- Every message includes a human-readable summary so operators can inspect the exchange.
+
+Apply `supabase/migrations/20261209130000_neural_communication_engine.sql` in the intended Supabase project before using the API. The migration is additive and creates one new table plus indexes and RLS policies; it does not modify existing agent, workflow, approval, or business data.
+
+**Scope boundary:** NCP/1 is a structured machine-to-machine communication foundation, not a trained latent-space Neuralese codec. Learned semantic/latent encoding, automatic multi-agent planning, delivery workers, acknowledgement state transitions, and a dedicated UI remain later capabilities. Messages currently queue for inspection; they do not autonomously trigger a receiving agent.
