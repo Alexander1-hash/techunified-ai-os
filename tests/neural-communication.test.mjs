@@ -32,3 +32,20 @@ test("NCP protocol normalizes bounded JSON and rejects unsupported message types
   assert.match(protocol, /BLOCKED_KEYS/);
   assert.match(protocol, /AGENT_MESSAGE_TYPES/);
 });
+
+test("NCP delivery retries are idempotent and reject key reuse with different content", () => {
+  const migration = read("../supabase/migrations/20261228120000_ncp_idempotent_delivery.sql");
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS idempotency_key text/);
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS agent_communication_idempotency_idx/);
+  assert.match(migration, /WHERE idempotency_key IS NOT NULL/);
+  assert.match(migration, /organization_id, created_by, idempotency_key/);
+
+  const route = read("../app/api/agents/communications/route.ts");
+  assert.match(route, /payload\.idempotencyKey/);
+  assert.match(route, /23505/);
+  assert.match(route, /\.eq\('idempotency_key', idempotencyKey\)/);
+  assert.match(route, /duplicate: true/);
+  assert.match(route, /duplicate: false/);
+  assert.match(route, /status: 409/);
+  assert.match(route, /already used for a different communication request/);
+});

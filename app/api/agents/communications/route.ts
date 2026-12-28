@@ -74,6 +74,7 @@ export async function POST(request: Request) {
   const recipientAgentId = typeof payload.recipientAgentId === 'string' ? payload.recipientAgentId.trim() : ''
   const agentRunId = typeof payload.agentRunId === 'string' ? payload.agentRunId.trim() : null
   const humanSummary = typeof payload.humanSummary === 'string' ? payload.humanSummary.trim() : ''
+  const idempotencyKey = typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : null
 
   if (!senderAgentId || !recipientAgentId || senderAgentId === recipientAgentId ||
       senderAgentId.length > MAX_ID_LENGTH || recipientAgentId.length > MAX_ID_LENGTH) {
@@ -87,6 +88,9 @@ export async function POST(request: Request) {
   }
   if (agentRunId && agentRunId.length > MAX_ID_LENGTH) {
     return NextResponse.json({ error: 'agentRunId is too long.' }, { status: 400 })
+  }
+  if (idempotencyKey !== null && (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey))) {
+    return NextResponse.json({ error: 'idempotencyKey must be 8–128 characters using letters, numbers, dots, underscores, colons, or hyphens.' }, { status: 400 })
   }
 
   let envelope
@@ -119,6 +123,7 @@ export async function POST(request: Request) {
     if (!run) return NextResponse.json({ error: 'agentRunId must belong to the sending agent and organization.' }, { status: 404 })
   }
 
+  const messageFields = 'id,protocol_version,message_type,payload,human_summary,sender_agent_id,recipient_agent_id,agent_run_id,status,created_at'
   const { data: message, error } = await supabase
     .from('agent_communication_messages')
     .insert({
@@ -127,15 +132,62 @@ export async function POST(request: Request) {
       recipient_agent_id: recipientAgentId,
       agent_run_id: agentRunId,
       created_by: user.id,
+      idempotency_key: idempotencyKey,
       protocol_version: envelope.protocol,
       message_type: envelope.type,
       payload: envelope.data,
       human_summary: humanSummary,
       status: 'queued',
     })
-    .select('id,protocol_version,message_type,human_summary,sender_agent_id,recipient_agent_id,agent_run_id,status,created_at')
+    .select(messageFields)
     .single()
 
+  if (error?.code === '23505' && idempotencyKey) {
+    const { data: existing, error: lookupError } = await supabase
+      .from('agent_communication_messages')
+      .select(messageFields)
+      .eq('organization_id', organizationId)
+      .eq('created_by', user.id)
+      .eq('idempotency_key', idempotencyKey)
+      .maybeSingle()
+
+    if (lookupError || !existing) {
+      return NextResponse.json({ error: 'Unable to verify the previous communication request.' }, { status: 500 })
+    }
+
+    let existingPayload: string | null = null
+    try {
+      existingPayload = JSON.stringify(normalizeAgentMessage(existing.message_type, existing.payload).data)
+    } catch {
+      existingPayload = null
+    }
+    const sameRequest =
+      existing.sender_agent_id === senderAgentId &&
+      existing.recipient_agent_id === recipientAgentId &&
+      existing.agent_run_id === agentRunId &&
+      existing.message_type === envelope.type &&
+      existing.human_summary === humanSummary &&
+      existingPayload === JSON.stringify(envelope.data)
+
+    if (!sameRequest) {
+      return NextResponse.json({ error: 'This idempotencyKey was already used for a different communication request.' }, { status: 409 })
+    }
+
+    const { payload: _payload, ...safeExisting } = existing
+    return NextResponse.json({
+      message: safeExisting,
+      delivery: 'queued_not_executed',
+      duplicate: true,
+      note: 'The original message was returned; no duplicate was created.',
+    }, { status: 200 })
+  }
+
   if (error) return NextResponse.json({ error: 'Unable to queue agent communication.' }, { status: 500 })
-  return NextResponse.json({ message, delivery: 'queued_not_executed', note: 'Messages do not authorize tools, approvals, or business actions.' }, { status: 201 })
+  const { payload: _payload, ...safeMessage } = message
+  return NextResponse.json({
+    message: safeMessage,
+    delivery: 'queued_not_executed',
+    duplicate: false,
+    note: 'Messages do not authorize tools, approvals, or business actions.',
+  }, { status: 201 })
 }
